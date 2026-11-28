@@ -144,7 +144,7 @@ QStringList LocalReset::Files() const {
   QStringList files;
   for (const auto* name :
        {"passvault.db", "passvault.db-wal", "passvault.db-shm",
-        "passvault.db-journal", "master.dat", "hello_unlock.dat",
+        "passvault.db-journal", "master.dat", "hello_unlock.dat", "entry_unlock.dat",
         "master.dat.binding", "master.dat.migration"}) {
     files.append(paths_.DataFile(QString::fromLatin1(name)));
   }

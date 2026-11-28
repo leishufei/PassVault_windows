@@ -26,6 +26,7 @@ namespace {
 constexpr const char* kAutoLockKey = "session/auto_lock_minutes";
 constexpr const char* kDefaultPasswordKey = "ui/default_show_passwords";
 constexpr const char* kClipboardKey = "ui/clipboard_seconds";
+constexpr const char* kRequireEntryPasswordKey = "security/require_entry_password";
 constexpr const char* kLastSyncKey = "sync/last_sync_ms";
 
 constexpr int kHeaderHeight = 64;
@@ -250,6 +251,21 @@ QWidget* PreferencesPage::BuildHeader() {
     divider->setFixedHeight(1);
     header_layout->addWidget(divider);
     return header;
+}
+
+bool PreferencesPage::RequireEntryPassword() {
+    return QSettings()
+        .value(QString::fromLatin1(kRequireEntryPasswordKey), false)
+        .toBool();
+}
+
+void PreferencesPage::SetRequireEntryPassword(bool required) {
+    QSettings().setValue(QString::fromLatin1(kRequireEntryPasswordKey), required);
+    if (auto* toggle = findChild<QCheckBox*>(
+            QStringLiteral("RequireEntryPasswordToggle"))) {
+        const QSignalBlocker blocker(toggle);
+        toggle->setChecked(required);
+    }
 }
 
 bool PreferencesPage::DefaultPasswordVisible() const {
@@ -615,6 +631,22 @@ QWidget* PreferencesPage::BuildSecurityTab() {
     v->addWidget(MakeSettingRowWithLabel(
         QStringLiteral("key-round"), QStringLiteral("主密码"),
         change_master_desc_, change_master_button_, page));
+    v->addWidget(MakeRowSeparator(page));
+
+    auto* entry_password = new QCheckBox;
+    entry_password->setObjectName(QStringLiteral("RequireEntryPasswordToggle"));
+    entry_password->setProperty("variant", "switch");
+    entry_password->setAccessibleName(QStringLiteral("启动时需要主密码"));
+    entry_password->setChecked(RequireEntryPassword());
+    connect(entry_password, &QCheckBox::toggled, this, [this](bool required) {
+        QSettings().setValue(QString::fromLatin1(kRequireEntryPasswordKey),
+                             required);
+        emit RequireEntryPasswordChanged(required);
+    });
+    v->addWidget(MakeSettingRow(
+        QStringLiteral("shield-check"), QStringLiteral("启动时需要主密码"),
+        QStringLiteral("关闭后由当前 Windows 账户保护，启动时直接进入；锁定后仍需主密码"),
+        entry_password, page));
     v->addWidget(MakeRowSeparator(page));
 
     auto* leave_lock = new QCheckBox;

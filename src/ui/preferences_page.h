@@ -21,6 +21,9 @@ class PreferencesPage : public QWidget {
  public:
     explicit PreferencesPage(QWidget* parent = nullptr);
     bool DefaultPasswordVisible() const;
+    // "启动时需要主密码"; off (the default) opens the vault at startup from
+    // the DPAPI-protected credential. Locking always asks for the password.
+    static bool RequireEntryPassword();
 
     enum class SyncUiState {
         kDisconnected,
@@ -41,6 +44,7 @@ class PreferencesPage : public QWidget {
     void AutoLockChanged(int minutes);
     void ClipboardTimeoutChanged(int seconds);
     void DefaultPasswordVisibilityChanged(bool visible);
+    void RequireEntryPasswordChanged(bool required);
 
     void ConnectGoogleDriveRequested();
     void AuthorizeCancelled();
@@ -57,6 +61,8 @@ class PreferencesPage : public QWidget {
 
  public slots:
     void SetChangeMasterPasswordEnabled(bool enabled, const QString& reason);
+    // Reverts the switch without emitting, after the change failed to apply.
+    void SetRequireEntryPassword(bool required);
     void SetGoogleDriveConnected(bool connected, const QString& account_hint);
     void SetSyncState(SyncUiState state, const QString& account_hint,
                       const QString& message = QString());

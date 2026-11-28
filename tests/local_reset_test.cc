@@ -110,7 +110,8 @@ class LocalResetTest : public testing::Test {
     ASSERT_TRUE(passwords.Insert(entry));
     ASSERT_TRUE(passwords.ApplyDeletionMarker("demo-marker", 123));
     ASSERT_TRUE(db->Close());
-    for (const auto* name : {"hello_unlock.dat", "master.dat.binding"}) {
+    for (const auto* name :
+         {"hello_unlock.dat", "entry_unlock.dat", "master.dat.binding"}) {
       Write(paths_.DataFile(name));
     }
     Write(paths_.token_file);
@@ -257,7 +258,7 @@ TEST_P(LocalResetFailureTest, EveryDurableFailureResumesAfterObjectRecreation) {
   ExpectClean();
 }
 INSTANTIATE_TEST_SUITE_P(AllFilesSettingsMarker, LocalResetFailureTest,
-                         testing::Range(0, 11));
+                         testing::Range(0, 12));
 
 TEST_F(LocalResetTest, RealOsFileDeletionFailureNeverReportsMissing) {
   ASSERT_TRUE(Begin());

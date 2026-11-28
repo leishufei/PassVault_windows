@@ -827,6 +827,25 @@ TEST_F(PreferencesPageTest, TabsSwitchBetweenPages) {
     }
 }
 
+TEST(PreferencesPageEntryPasswordTest, DefaultsOffAndPersistsToggle) {
+    QSettings().remove(QStringLiteral("security/require_entry_password"));
+    PreferencesPage page;
+    auto* toggle = page.findChild<QCheckBox*>(QStringLiteral("RequireEntryPasswordToggle"));
+    ASSERT_NE(toggle, nullptr);
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_FALSE(PreferencesPage::RequireEntryPassword());
+    QSignalSpy changed(&page, &PreferencesPage::RequireEntryPasswordChanged);
+    toggle->setChecked(true);
+    ASSERT_EQ(changed.count(), 1);
+    EXPECT_TRUE(changed.at(0).at(0).toBool());
+    EXPECT_TRUE(PreferencesPage::RequireEntryPassword());
+    page.SetRequireEntryPassword(false);
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_FALSE(PreferencesPage::RequireEntryPassword());
+    EXPECT_EQ(changed.count(), 1);
+    QSettings().remove(QStringLiteral("security/require_entry_password"));
+}
+
 TEST_F(PreferencesPageTest, SettingDropdownsUseCompactSharedWidth) {
     page_.resize(1200, 800);
     page_.show();

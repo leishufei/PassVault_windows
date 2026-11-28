@@ -26,6 +26,7 @@
 #include "csv/csv_reader.h"
 #include "csv/csv_validator.h"
 #include "hello/windows_hello_unlock.h"
+#include "master_password/entry_credential_store.h"
 #include "master_password/master_password_manager.h"
 #include "master_password/master_password_store.h"
 #include "master_password/password_change_coordinator.h"
@@ -71,6 +72,7 @@ class Application::Impl {
         : reset_(std::move(paths)), instance_lock_(reset_.paths().control_directory),
           application_context_(std::make_unique<QObject>()),
           hello_(reset_.paths().DataFile("hello_unlock.dat")),
+          entry_credential_(reset_.paths().DataFile("entry_unlock.dat")),
           provider_override_(provider_override) {
         reset_.set_io_check(std::move(reset_io_check));
         MigrateLegacyPaths();
@@ -154,7 +156,7 @@ class Application::Impl {
         password_change_ =
             std::make_unique<master_password::PasswordChangeCoordinator>(
                 *master_store_, *master_manager_, *password_dao_, *category_dao_,
-                [this]() { return hello_.Invalidate(); });
+                [this]() { return hello_.Invalidate() && entry_credential_.Clear(); });
         token_store_ = std::make_unique<oauth::TokenStore>(reset_.paths().token_file);
         oauth_client_ =
             std::make_unique<oauth::GoogleOAuthClient>(token_store_.get());
@@ -200,13 +202,49 @@ class Application::Impl {
             return false;
         }
         initialization_failed_ = false;
-        if (!UnlockVault()) return false;
+        // Only a fresh start may skip the password; locking always asks.
+        if (!UnlockVault(true)) return false;
         MaybeConfigureSyncProvider();
         ShowMainWindow();
         return true;
     }
 
-    bool UnlockFlow() {
+    // Startup without a password: decrypt the DPAPI credential and verify it
+    // against the local record. Anything stale or unreadable is discarded and
+    // the normal unlock dialog is shown instead.
+    bool TryEntryWithoutPassword() {
+        if (ui::PreferencesPage::RequireEntryPassword()) {
+            entry_credential_.Clear();
+            return false;
+        }
+        if (!entry_credential_.Exists()) return false;
+        auto password = entry_credential_.Load();
+        if (!password) {
+            // Unreadable (another Windows user, corrupted): drop it so the
+            // next successful unlock can store a fresh one.
+            entry_credential_.Clear();
+            return false;
+        }
+        auto payload = master_manager_->VerifyLocal(std::string_view(
+            reinterpret_cast<const char*>(password->data()), password->size()));
+        if (!payload) {
+            entry_credential_.Clear();
+            return false;
+        }
+        session::SessionManager::Instance()->Unlock(
+            std::move(payload->session_key), std::move(payload->master_password));
+        return true;
+    }
+
+    // Keeps the credential for the next start while the setting is off.
+    bool RememberEntryPassword(bool overwrite = false) {
+        if (ui::PreferencesPage::RequireEntryPassword()) return true;
+        if (!overwrite && entry_credential_.Exists()) return true;
+        const auto* password = session::SessionManager::Instance()->master_password();
+        return password && !password->empty() && entry_credential_.Save(*password);
+    }
+
+    bool UnlockFlow(bool allow_entry_without_password) {
         if (!master_manager_->IsInitialized()) {
             for (;;) {
                 ui::MasterPasswordDialog dlg(
@@ -230,9 +268,12 @@ class Application::Impl {
                 session::SessionManager::Instance()->Unlock(
                     std::move(payload->session_key),
                     std::move(payload->master_password));
+                RememberEntryPassword(true);
                 return true;
             }
         }
+
+        if (allow_entry_without_password && TryEntryWithoutPassword()) return true;
 
         for (;;) {
             ui::MasterPasswordDialog dlg(
@@ -253,6 +294,7 @@ class Application::Impl {
             session::SessionManager::Instance()->Unlock(
                 std::move(payload->session_key),
                 std::move(payload->master_password));
+            RememberEntryPassword();
             return true;
         }
     }
@@ -316,6 +358,21 @@ class Application::Impl {
         page->SetChangeMasterPasswordEnabled(
             kMasterPasswordChangeReady,
             QStringLiteral("修改主密码暂不可用"));
+        QObject::connect(page, &ui::PreferencesPage::RequireEntryPasswordChanged,
+                          runtime_context_.get(), [this, page](bool required) {
+                              const bool applied = required ? entry_credential_.Clear()
+                                                            : RememberEntryPassword(true);
+                              if (applied) {
+                                  ui::Toast::Show(page, required
+                                      ? QStringLiteral("下次启动需要输入主密码")
+                                      : QStringLiteral("下次启动将直接进入"),
+                                      ui::Toast::Level::kSuccess);
+                                  return;
+                              }
+                              page->SetRequireEntryPassword(!required);
+                              ui::Toast::Show(page, QStringLiteral("设置未能保存，请重试"),
+                                              ui::Toast::Level::kError);
+                          });
         page->SetSyncState(ui::PreferencesPage::SyncUiState::kDisconnected,
                            QString());
         QObject::connect(oauth_client_.get(),
@@ -452,7 +509,7 @@ class Application::Impl {
                           });
     }
 
-    bool UnlockVault() {
+    bool UnlockVault(bool allow_entry_without_password) {
         return UnlockAfterPasswordRecovery(
             *password_change_, drive_provider_.get(),
             [this](const QString& message) {
@@ -474,7 +531,9 @@ class Application::Impl {
                 }
                 return false;
             },
-            [this]() { return UnlockFlow(); });
+            [this, allow_entry_without_password]() {
+                return UnlockFlow(allow_entry_without_password);
+            });
     }
 
     bool ConfirmBinding(QWidget* parent) {
@@ -548,6 +607,8 @@ class Application::Impl {
         window_->SetSessionKey(session->session_key());
         window_->Reload();
         sync_scheduler_->SetPaused(false);
+        // The change cleared the stored credential; store the new password.
+        if (result.outcome == Outcome::kCompleted) RememberEntryPassword(true);
         if (!result.message.isEmpty()) {
             if (result.outcome == Outcome::kCompleted) {
                 ui::Toast::Show(parent, result.message, ui::Toast::Level::kSuccess);
@@ -665,7 +726,7 @@ class Application::Impl {
             window_->hide();
         }
         if (reset_confirming_ || resetting_ || migration_active_) return;
-        if (!UnlockVault()) {
+        if (!UnlockVault(false)) {
             QApplication::quit();
             return;
         }
@@ -826,6 +887,7 @@ class Application::Impl {
     bool migration_active_ = false;
     bool exit_requested_ = false;
     hello::WindowsHelloUnlock hello_;
+    master_password::EntryCredentialStore entry_credential_;
     sync::CloudStorageProvider* provider_override_ = nullptr;
     std::unique_ptr<master_password::PasswordChangeCoordinator> password_change_;
     std::unique_ptr<storage::Database> database_;
